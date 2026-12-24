@@ -96,20 +96,17 @@ async function parla(t) {
   stato('Parlo');
   try {
     const j = await server({ azione:'voce', testo:t });
-    if (!j.audio) throw 0;
+    if (!j.audio) throw new Error('codice ' + j.errore);
     const ctx = bip.ctx;
     const buffer = await ctx.decodeAudioData(Uint8Array.from(atob(j.audio), c => c.charCodeAt(0)).buffer);
-    const fonte = ctx.createBufferSource(), eco = ctx.createDelay(), volume = ctx.createGain(), acuti = ctx.createBiquadFilter();
+    const fonte = ctx.createBufferSource();
     fonte.buffer = buffer;
-    acuti.type = 'highshelf'; acuti.frequency.value = 3000; acuti.gain.value = 5;
-    eco.delayTime.value = 0.012; volume.gain.value = 0.45;
-    fonte.connect(acuti).connect(ctx.destination);
-    acuti.connect(eco).connect(volume).connect(ctx.destination);
+    fonte.connect(ctx.destination);
     fonte.onended = riprendi;
     bip.fonte = fonte;
     $('nucleo').classList.add('attivo');
     fonte.start();
-  } catch (e) { parlaBrowser(t); }
+  } catch (e) { parlaBrowser(t); $('sentito').textContent = 'Voce di riserva: ' + e.message; }
 }
 
 async function pannelli() {
@@ -176,7 +173,7 @@ function sentito(frase) {
     bip(880);
     if (m[2]) return esegui(m[2]);
     attesa = Date.now() + 10000;
-    return parla('Dimmi.');
+    stato('Ti ascolto'); return;   // solo il segnale acustico, per risparmiare quota voce
   }
   if (Date.now() < attesa) { attesa = 0; esegui(frase); }
 }
