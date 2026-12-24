@@ -22,6 +22,11 @@
   #stato { font-size:20px; }
   #sentito { opacity:.6; min-height:20px; }
   #testo { max-width:700px; margin:16px auto; padding:16px; white-space:pre-wrap; border-left:2px solid #2fd0ff; border-right:2px solid #2fd0ff; text-align:left; }
+  .p { position:fixed; width:230px; padding:12px; text-align:left; border:1px solid #2fd0ff55; border-left:3px solid #2fd0ff; background:#06182acc; font-size:13px; white-space:pre-line; }
+  .p h3 { margin:0 0 8px; color:#2fd0ff; letter-spacing:2px; }
+  #barra input { width:min(420px,60%); padding:10px; background:#06182a; color:#dff; border:1px solid #2fd0ff; }
+  #barra button { padding:10px 16px; background:#2fd0ff; border:0; font-weight:bold; }
+  @media (max-width:1100px) { .p { position:static; width:auto; margin:10px; } }
 </style>
 </head>
 <body>
@@ -31,6 +36,12 @@
 <div id="stato">Clicca il nucleo per accendermi</div>
 <div id="sentito"></div>
 <div id="testo">In attesa di avvio.</div>
+<div id="barra"><input id="campo" placeholder="Scrivimi qualcosa"> <button id="invia">Invia</button></div>
+<div class="p" style="left:20px;top:110px"><h3>METEO</h3><span id="meteo">in attesa</span></div>
+<div class="p" style="left:20px;top:250px"><h3>BATTERIA PC</h3><span id="batteria">in attesa</span></div>
+<div class="p" style="left:20px;top:370px"><h3>SERVIZI</h3><span id="servizi">● Cervello: in attesa
+● Posta: in attesa</span></div>
+<div class="p" style="right:20px;top:110px"><h3>EMAIL NON LETTE</h3><span id="posta">in attesa</span></div>
 <script>
 const $ = id => document.getElementById(id);
 let url, password, rec, acceso = false, occupato = false, attesa = 0;
@@ -44,9 +55,9 @@ function chiediDati() {
 
 async function server(dati) {
   const r = await fetch(url.trim(), { method:'POST', body: JSON.stringify({ ...dati, password }) });
-  const t = (await r.json()).risposta;
-  if (t === 'Password errata.') localStorage.removeItem('pw');
-  return t;
+  const j = await r.json();
+  if (j.risposta === 'Password errata.') localStorage.removeItem('pw');
+  return dati.azione === 'voce' || dati.azione === 'posta' ? j : j.risposta;
 }
 
 function stato(t) { $('stato').textContent = t; }
@@ -76,7 +87,56 @@ function riprendi() {
   ascolta();
 }
 
-function parla(t) {
+// voce di Gemini con effetto metallico; se non disponibile usa quella del browser
+async function parla(t) {
+  occupato = true;
+  rec.abort();
+  speechSynthesis.cancel();
+  $('testo').textContent = t;
+  stato('Parlo');
+  try {
+    const j = await server({ azione:'voce', testo:t });
+    if (!j.audio) throw 0;
+    const ctx = bip.ctx;
+    const buffer = await ctx.decodeAudioData(Uint8Array.from(atob(j.audio), c => c.charCodeAt(0)).buffer);
+    const fonte = ctx.createBufferSource(), eco = ctx.createDelay(), volume = ctx.createGain(), acuti = ctx.createBiquadFilter();
+    fonte.buffer = buffer;
+    acuti.type = 'highshelf'; acuti.frequency.value = 3000; acuti.gain.value = 5;
+    eco.delayTime.value = 0.012; volume.gain.value = 0.45;
+    fonte.connect(acuti).connect(ctx.destination);
+    acuti.connect(eco).connect(volume).connect(ctx.destination);
+    fonte.onended = riprendi;
+    bip.fonte = fonte;
+    $('nucleo').classList.add('attivo');
+    fonte.start();
+  } catch (e) { parlaBrowser(t); }
+}
+
+async function pannelli() {
+  try {
+    const j = await server({ azione:'posta' });
+    $('posta').textContent = j.posta.join('\n\n') || 'Nessuna.';
+    $('servizi').textContent = '● Cervello: attivo\n● Posta: ' + new Date().toLocaleTimeString('it-IT');
+  } catch (e) { $('servizi').textContent = '● Collegamento assente'; }
+}
+
+function sensori() {
+  if (navigator.getBattery) navigator.getBattery().then(b => $('batteria').textContent = Math.round(b.level * 100) + '%' + (b.charging ? ' in carica' : ''));
+  navigator.geolocation.getCurrentPosition(async p => {
+    const r = await fetch('https://api.open-meteo.com/v1/forecast?latitude=' + p.coords.latitude + '&longitude=' + p.coords.longitude + '&current=temperature_2m,relative_humidity_2m,wind_speed_10m');
+    const c = (await r.json()).current;
+    $('meteo').textContent = c.temperature_2m + ' °C\nUmidità ' + c.relative_humidity_2m + '%\nVento ' + c.wind_speed_10m + ' km/h';
+  });
+}
+
+$('invia').onclick = () => {
+  const t = $('campo').value.trim();
+  if (!acceso) return stato('Prima clicca il nucleo');
+  if (t) { $('campo').value = ''; esegui(t); }
+};
+$('campo').onkeydown = e => { if (e.key === 'Enter') $('invia').onclick(); };
+
+function parlaBrowser(t) {
   occupato = true;
   rec.abort();
   speechSynthesis.cancel();
@@ -123,7 +183,7 @@ function sentito(frase) {
 
 $('nucleo').onclick = () => {
   if (acceso) {   // secondo clic: ti ascolta senza dire il nome
-    speechSynthesis.cancel(); riprendi(); bip(880); attesa = Date.now() + 10000; return;
+    speechSynthesis.cancel(); if (bip.fonte) { bip.fonte.onended = null; bip.fonte.stop(); bip.fonte = null; } riprendi(); bip(880); attesa = Date.now() + 10000; return;
   }
   const Riconoscimento = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!Riconoscimento) return stato('Apri questa pagina con Google Chrome.');
@@ -142,6 +202,7 @@ $('nucleo').onclick = () => {
   rec.onend = () => setTimeout(ascolta, 400);
   acceso = true;
   bip(440);
+  sensori(); pannelli(); setInterval(pannelli, 300000);
   parla('Sistemi online. A sua disposizione.');
   setInterval(() => $('ora').textContent = new Date().toLocaleString('it-IT'), 1000);
   setInterval(async () => {
