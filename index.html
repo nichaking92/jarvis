@@ -89,7 +89,6 @@ function riprendi() {
 
 // voce di Gemini con effetto metallico; se non disponibile usa quella del browser
 async function parla(t) {
-  return parlaBrowser(t);
   occupato = true;
   rec.abort();
   speechSynthesis.cancel();
